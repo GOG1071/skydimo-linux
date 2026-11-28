@@ -12,6 +12,9 @@ The engine and the GUI cannot both hold the serial port, so:
 * The hands-on buttons (test, chase, identify, static colour) need the port
   directly, so they stop the service for the duration and put it back as it was.
 
+Only the settings the selected mode and adapter type actually read are shown;
+`_refresh_visibility` is the one place that decides.
+
 Device work happens on a worker thread; only `GLib.idle_add` touches widgets.
 """
 
@@ -88,11 +91,10 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.set_content(tv)
 
         self._build_service(page)
-        self._build_connection(page)
-        self._build_strip(page)
+        self._build_adapter(page)
         self._build_layout(page)
-        self._build_picture(page)
         self._build_music(page)
+        self._build_picture(page)
         self._build_actions(page)
 
         self._populate()
@@ -121,12 +123,12 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.row_mode = Adw.ComboRow(
             title="Mode", model=Gtk.StringList.new(MODE_LABELS)
         )
-        self.row_mode.connect("notify::selected", self._on_change_structural)
+        self.row_mode.connect("notify::selected", self._on_mode_changed)
         g.add(self.row_mode)
         page.add(g)
 
-    def _build_connection(self, page):
-        g = Adw.PreferencesGroup(title="Connection")
+    def _build_adapter(self, page):
+        g = Adw.PreferencesGroup(title="Adapter and strip")
         self.row_link = Adw.ComboRow(
             title="Adapter type", model=Gtk.StringList.new(LINK_LABELS)
         )
@@ -137,14 +139,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.row_address.set_show_apply_button(True)
         self.row_address.connect("apply", self._on_address_apply)
         g.add(self.row_address)
-        page.add(g)
 
-    def _build_strip(self, page):
-        g = Adw.PreferencesGroup(
-            title="Strip",
-            description="Set the LED count to match your strip. "
-                        "This is the single most important setting.",
-        )
         self.row_leds = _spin(1, 600, 1, 60)
         self.row_leds.set_title("LED count")
         self.row_leds.set_subtitle("How many LEDs are on the strip")
@@ -165,7 +160,9 @@ class SkydimoWindow(Adw.ApplicationWindow):
         desc = "Where the strip sits around the monitor."
         if geo:
             desc += f" Detected display: {geo[0]}x{geo[1]}."
-        g = Adw.PreferencesGroup(title="Layout", description=desc)
+        g = self.grp_layout = Adw.PreferencesGroup(
+            title="Screen layout", description=desc
+        )
 
         self.row_sides = Adw.ComboRow(
             title="Sides covered",
@@ -240,7 +237,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         page.add(g)
 
     def _build_music(self, page):
-        g = Adw.PreferencesGroup(title="Music mode")
+        g = self.grp_music = Adw.PreferencesGroup(title="Music")
         self.row_music = Adw.ComboRow(
             title="Style", model=Gtk.StringList.new(MUSIC_LABELS)
         )
@@ -259,7 +256,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
             description="These take over the strip briefly, "
                         "then hand it back to the engine.",
         )
-        row = Adw.ActionRow(
+        row = self.row_identify = Adw.ActionRow(
             title="Identify the first LED",
             subtitle="Lights the start red and the end blue",
         )
@@ -303,7 +300,6 @@ class SkydimoWindow(Adw.ApplicationWindow):
         wifi = c["port"] != "auto" and is_network(c["port"])
         self.row_link.set_selected(LINK_WIFI if wifi else LINK_USB)
         self.row_address.set_text(normalize_address(c["port"]) if wifi else "")
-        self._refresh_link_rows()
         self.row_leds.set_value(int(c["led_count"]))
         self.row_order.set_selected(
             ORDER_KEYS.index(c["color_order"])
@@ -334,6 +330,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
             MUSIC_KEYS.index(mm) if mm in MUSIC_KEYS else 0
         )
         self.row_gain.set_value(float(c.get("music_gain", 1.0)))
+        self._refresh_visibility()
         self._refresh_edge_label()
         self._tick_status()
 
@@ -466,19 +463,30 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self._apply_layout(counts)
         self._toast("Layout updated")
 
-    def _refresh_link_rows(self):
+    def _refresh_visibility(self):
+        """Show only what the selected adapter type and mode make use of."""
         wifi = self.row_link.get_selected() == LINK_WIFI
+        ambilight = MODE_KEYS[self.row_mode.get_selected()] == "ambilight"
+
         self.row_address.set_visible(wifi)
-        self.row_order.set_sensitive(not wifi)
-        self.row_order.set_subtitle(
-            "Set in WLED's own settings for Wi-Fi adapters" if wifi
-            else "Change this if red shows up as green"
-        )
+        self.row_order.set_visible(not wifi)  # WLED has its own colour order
+
+        self.grp_music.set_visible(not ambilight)
+        # The music engine reads only brightness and gamma from Picture.
+        for widget in (self.grp_layout, self.row_sat, self.row_smooth,
+                       self.row_floor, self.row_fps, self.row_identify):
+            widget.set_visible(ambilight)
+
+    def _on_mode_changed(self, *_):
+        if self._loading:
+            return
+        self._refresh_visibility()
+        self._save(structural=True)
 
     def _on_link_changed(self, *_):
         if self._loading:
             return
-        self._refresh_link_rows()
+        self._refresh_visibility()
         if self.row_link.get_selected() == LINK_USB:
             self._set_port(usb_port(self.cfg["port"]))
         elif normalize_address(self.row_address.get_text()):
