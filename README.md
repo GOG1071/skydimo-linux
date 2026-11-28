@@ -88,14 +88,19 @@ them on the next frame, so they tell you to stop the service instead.
 ## The GUI
 
 - **Service** — start/stop, start-at-login, ambilight/music mode
-- **Connection** — USB or Wi-Fi (WLED), and the Wi-Fi adapter's address
-- **Strip** — LED count, colour order (USB only)
-- **Layout** — sides covered, first-LED corner, winding direction, LEDs per edge
-  (auto-split from the detected display aspect ratio, or type your own), sample depth
+- **Adapter and strip** — USB or Wi-Fi (WLED), the Wi-Fi address, LED count,
+  colour order
+- **Screen layout** — sides covered, first-LED corner, winding direction, LEDs per
+  edge (auto-split from the detected display aspect ratio, or type your own),
+  sample depth
+- **Music** — style and gain
 - **Picture** — brightness, gamma, saturation, smoothing, minimum level, fps
-- **Music mode** — style and gain
 - **Hands-on checks** — identify the first LED, chase, colour sweep, static
   colour, all-off
+
+Only what applies is shown. Screen layout, saturation, smoothing, minimum level,
+fps and "identify the first LED" appear in ambilight mode; Music appears in music
+mode. The address is for Wi-Fi adapters, colour order for USB ones.
 
 Edits save themselves after a short pause.
 
