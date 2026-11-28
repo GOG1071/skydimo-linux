@@ -20,8 +20,11 @@ STRUCTURAL = (
 
 DEFAULTS: dict = {
     "port": "auto",
-    # what `skydimo run` (and the systemd service) does: "ambilight" or "music"
+    # what `skydimo run` (and the systemd service) does:
+    # "ambilight", "music" or "color"
     "mode": "ambilight",
+    # held on the strip in "color" mode: a name, #rrggbb, or r,g,b
+    "color": "#ffaa5a",
     "led_count": 60,
     "color_order": "rgb",
     # (limit, r, g, b) to enable the adapter's white-channel calibration,

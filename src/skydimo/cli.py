@@ -8,34 +8,13 @@ import sys
 import time
 
 from . import config as cfgmod
-
-COLORS = {
-    "red": (255, 0, 0), "green": (0, 255, 0), "blue": (0, 0, 255),
-    "white": (255, 255, 255), "warm": (255, 170, 90), "cool": (200, 220, 255),
-    "yellow": (255, 220, 0), "orange": (255, 110, 0), "purple": (160, 0, 255),
-    "pink": (255, 60, 140), "cyan": (0, 220, 255), "off": (0, 0, 0),
-}
-
+from .colors import parse_color
 
 def _parse_color(text: str) -> tuple[int, int, int]:
-    t = text.strip().lower()
-    if t in COLORS:
-        return COLORS[t]
-    h = t.lstrip("#")
-    if len(h) == 6:
-        try:
-            return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
-        except ValueError:
-            pass
-    if "," in t:
-        parts = [p.strip() for p in t.split(",")]
-        if len(parts) == 3 and all(p.isdigit() for p in parts):
-            v = [max(0, min(255, int(p))) for p in parts]
-            return (v[0], v[1], v[2])
-    raise SystemExit(
-        f"Cannot read colour {text!r}. Use a name ({', '.join(sorted(COLORS))}), "
-        "#rrggbb, or r,g,b."
-    )
+    try:
+        return parse_color(text)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
 
 
 def _device(cfg: dict, leds: int | None = None):
@@ -182,7 +161,7 @@ def cmd_calibrate(args, cfg):
 
 def cmd_run(args, cfg):
     """What the systemd service runs: whichever mode the config asks for."""
-    from . import ambilight, music
+    from . import ambilight, music, solid
     while True:
         cfg = cfgmod.load()
         mode = args.mode or cfg.get("mode", "ambilight")
@@ -190,6 +169,8 @@ def cmd_run(args, cfg):
             result = music.run(cfg)
         elif mode == "ambilight":
             result = ambilight.run(cfg)
+        elif mode == "color":
+            result = solid.run(cfg)
         else:
             raise SystemExit(f"unknown mode {mode!r} in config")
         if result != "restart":
@@ -241,6 +222,9 @@ def cmd_set(args, cfg):
             val = json.loads(v)
         except json.JSONDecodeError:
             val = v.strip()
+        if k == "color":
+            val = v.strip()  # "123456" is a colour here, not a number
+            _parse_color(val)
         cfg[k] = val
         print(f"{k} = {json.dumps(val)}")
     cfgmod.save(cfg)
@@ -278,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_calibrate)
 
     s = sub.add_parser("run", help="run the mode named in the config (used by the service)")
-    s.add_argument("--mode", choices=["ambilight", "music"],
+    s.add_argument("--mode", choices=["ambilight", "music", "color"],
                    help="override the configured mode")
     s.set_defaults(func=cmd_run)
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Skydimo LED engine (ambilight / music, per config)
+Description=Skydimo LED engine (ambilight / music / solid colour, per config)
 Documentation=file://@PREFIX@/README.md
 # Screen capture goes through xdg-desktop-portal, so the desktop must be up.
 After=graphical-session.target pipewire.service

@@ -445,5 +445,48 @@ class TestFindPort(unittest.TestCase):
         self.assertEqual(self._find(globbed=["/dev/ttyACM0", "/dev/ttyUSB1"]), "/dev/ttyUSB1")
 
 
+class TestSolidColour(unittest.TestCase):
+    CFG = {"led_count": 3, "color": "#ff8000", "brightness": 1.0, "gamma": 1.0,
+           "port": "auto", "color_order": "rgb"}
+
+    def test_parse_color_forms(self):
+        from skydimo.colors import parse_color
+        for text in ("#ff8000", "FF8000", "255,128,0"):
+            self.assertEqual(parse_color(text), (255, 128, 0), text)
+        for text in ("nope", "#ff80", "+1+2+3"):
+            with self.assertRaises(ValueError, msg=text):
+                parse_color(text)
+
+    def test_brightness_scales_every_led(self):
+        from skydimo import solid
+        out = solid.frame({**self.CFG, "brightness": 0.5})
+        self.assertEqual(out.tolist(), [[127, 64, 0]] * 3)
+
+    def test_edits_apply_live_and_bad_colour_is_ignored(self):
+        from unittest import mock
+        from skydimo import config, solid
+        edits = [{**self.CFG, "color": "nope"}, {**self.CFG, "color": "blue"}]
+        mtimes = iter([0.0, 1.0, 2.0])
+        ticks = iter([False, False, True])
+        with mock.patch.object(solid, "Skydimo") as dev, \
+             mock.patch.object(solid.time, "sleep"), \
+             mock.patch.object(config, "mtime", lambda: next(mtimes)), \
+             mock.patch.object(config, "load", side_effect=edits):
+            self.assertIsNone(solid.run(self.CFG, stop_check=lambda: next(ticks)))
+        sent = [c.args[0][0].tolist() for c in dev.return_value.write.call_args_list]
+        self.assertEqual(sent, [[255, 128, 0], [0, 0, 255]])
+        dev.return_value.close.assert_called_once()
+
+    def test_structural_change_restarts(self):
+        from unittest import mock
+        from skydimo import config, solid
+        mtimes = iter([0.0, 1.0])
+        with mock.patch.object(solid, "Skydimo"), \
+             mock.patch.object(config, "mtime", lambda: next(mtimes)), \
+             mock.patch.object(config, "load",
+                               return_value={**self.CFG, "mode": "music"}):
+            self.assertEqual(solid.run(self.CFG), "restart")
+
+
 if __name__ == "__main__":
     unittest.main()
