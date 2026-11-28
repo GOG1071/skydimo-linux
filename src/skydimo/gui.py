@@ -30,12 +30,20 @@ from . import config as cfgmod
 from . import layout as layoutmod
 from . import service
 from .calibrate import screen_geometry
-from .device import COLOR_ORDERS, Skydimo
+from .device import (
+    COLOR_ORDERS,
+    Skydimo,
+    is_network,
+    normalize_address,
+    usb_port,
+)
 
 APP_ID = "org.theonestudio.Skydimo"
 
 CORNER_LABELS = ["Top-left", "Top-right", "Bottom-right", "Bottom-left"]
 CORNER_KEYS = ["tl", "tr", "br", "bl"]
+LINK_LABELS = ["USB adapter", "Wi-Fi (WLED)"]
+LINK_USB, LINK_WIFI = 0, 1
 ORDER_KEYS = ["rgb", "bgr", "rbg", "brg", "gbr", "grb"]
 MODE_KEYS = ["ambilight", "music"]
 MODE_LABELS = ["Ambilight (follow the screen)", "Music (follow the audio)"]
@@ -80,6 +88,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.set_content(tv)
 
         self._build_service(page)
+        self._build_connection(page)
         self._build_strip(page)
         self._build_layout(page)
         self._build_picture(page)
@@ -114,6 +123,20 @@ class SkydimoWindow(Adw.ApplicationWindow):
         )
         self.row_mode.connect("notify::selected", self._on_change_structural)
         g.add(self.row_mode)
+        page.add(g)
+
+    def _build_connection(self, page):
+        g = Adw.PreferencesGroup(title="Connection")
+        self.row_link = Adw.ComboRow(
+            title="Adapter type", model=Gtk.StringList.new(LINK_LABELS)
+        )
+        self.row_link.connect("notify::selected", self._on_link_changed)
+        g.add(self.row_link)
+
+        self.row_address = Adw.EntryRow(title="IP address or hostname")
+        self.row_address.set_show_apply_button(True)
+        self.row_address.connect("apply", self._on_address_apply)
+        g.add(self.row_address)
         page.add(g)
 
     def _build_strip(self, page):
@@ -277,6 +300,10 @@ class SkydimoWindow(Adw.ApplicationWindow):
     def _populate(self):
         c = self.cfg
         lay = c.get("layout") or {}
+        wifi = c["port"] != "auto" and is_network(c["port"])
+        self.row_link.set_selected(LINK_WIFI if wifi else LINK_USB)
+        self.row_address.set_text(normalize_address(c["port"]) if wifi else "")
+        self._refresh_link_rows()
         self.row_leds.set_value(int(c["led_count"]))
         self.row_order.set_selected(
             ORDER_KEYS.index(c["color_order"])
@@ -438,6 +465,41 @@ class SkydimoWindow(Adw.ApplicationWindow):
             return
         self._apply_layout(counts)
         self._toast("Layout updated")
+
+    def _refresh_link_rows(self):
+        wifi = self.row_link.get_selected() == LINK_WIFI
+        self.row_address.set_visible(wifi)
+        self.row_order.set_sensitive(not wifi)
+        self.row_order.set_subtitle(
+            "Set in WLED's own settings for Wi-Fi adapters" if wifi
+            else "Change this if red shows up as green"
+        )
+
+    def _on_link_changed(self, *_):
+        if self._loading:
+            return
+        self._refresh_link_rows()
+        if self.row_link.get_selected() == LINK_USB:
+            self._set_port(usb_port(self.cfg["port"]))
+        elif normalize_address(self.row_address.get_text()):
+            self._on_address_apply()
+        else:
+            self._toast("Enter the adapter's address to switch to Wi-Fi")
+
+    def _on_address_apply(self, *_):
+        if self._loading:
+            return
+        address = normalize_address(self.row_address.get_text())
+        if not address:
+            self._toast("Enter an IP address or hostname")
+            return
+        self.row_address.set_text(address)
+        self._set_port(address)
+
+    def _set_port(self, port: str):
+        if port != self.cfg["port"]:
+            self.cfg["port"] = port
+            self._save(structural=True)
 
     def _gather_scalars(self):
         self.cfg["color_order"] = ORDER_KEYS[self.row_order.get_selected()]
