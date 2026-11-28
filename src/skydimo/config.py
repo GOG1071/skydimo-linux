@@ -23,8 +23,15 @@ DEFAULTS: dict = {
     # what `skydimo run` (and the systemd service) does:
     # "ambilight", "music" or "color"
     "mode": "ambilight",
-    # held on the strip in "color" mode: a name, #rrggbb, or r,g,b
-    "color": "#ffaa5a",
+    # --- colour and effect -----------------------------------------------
+    # Colour is used by "color" and "music" modes; ambilight takes the screen's.
+    "color_style": "solid",     # "solid" | "gradient" | "rainbow"
+    "color": "#ffaa5a",         # solid: a name, #rrggbb, or r,g,b
+    # gradient: [colour, position 0..1] stops, first LED to last
+    "gradient": [["#ff0000", 0.0], ["#a00050", 0.35], ["#1a1acc", 1.0]],
+    # "color" mode only; in "music" mode the audio drives the effect
+    "effect": "static",         # "static" | "blink" | "breathe" | "sweep"
+    "effect_speed": 1.0,        # multiplier
     "led_count": 60,
     "color_order": "rgb",
     # (limit, r, g, b) to enable the adapter's white-channel calibration,

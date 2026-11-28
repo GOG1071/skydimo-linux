@@ -202,6 +202,25 @@ def cmd_music(args, cfg):
     music.run(cfg, mode=args.mode)
 
 
+def _check_look(key: str, val) -> None:
+    """Refuse a colour-style, gradient or effect value the engine cannot use."""
+    if key not in ("color_style", "gradient", "effect", "effect_speed"):
+        return
+    from . import paint
+    try:
+        if key == "gradient":
+            paint.parse_gradient(val)
+        elif key == "effect_speed":
+            if not float(val) > 0:
+                raise ValueError("effect_speed must be above 0")
+        else:
+            known = paint.EFFECTS if key == "effect" else paint.COLOR_STYLES
+            if val not in known:
+                raise ValueError(f"{key} must be one of {', '.join(known)}")
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc))
+
+
 def cmd_set(args, cfg):
     import json
     if not args.assignments:
@@ -225,6 +244,7 @@ def cmd_set(args, cfg):
         if k == "color":
             val = v.strip()  # "123456" is a colour here, not a number
             _parse_color(val)
+        _check_look(k, val)
         cfg[k] = val
         print(f"{k} = {json.dumps(val)}")
     cfgmod.save(cfg)

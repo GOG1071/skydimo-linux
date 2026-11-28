@@ -18,8 +18,8 @@ implements it, and on X11.
 ## What you get
 
 - **Ambilight** — screen edges mirrored onto the strip, ~45 fps
-- **Music-reactive** — spectrum, VU meter, or pulse, following whatever is playing
-- **Solid colour** — one colour at the brightness you choose, kept by the service
+- **Music-reactive** — your colours, animated by whatever is playing (spectrum, VU meter, or pulse)
+- **Solid colour** — your colours with a static, blink, breathe or sweep effect, kept by the service
 - **A GTK4/libadwaita GUI** for every setting, with hands-on wiring checks
 - **A systemd user service** that follows your config and starts at login
 - **A CLI** for static colours, tests, calibration and scripting
@@ -95,29 +95,42 @@ them on the next frame, so they tell you to stop the service instead.
   edge (auto-split from the detected display aspect ratio, or type your own),
   sample depth
 - **Music** — style and gain
-- **Colour** — the strip colour in solid colour mode
+- **Colour** — one colour, a gradient you edit on a bar, or rainbow
+- **Effect** — static, blink, breathe or sweep, and its speed
 - **Picture** — brightness, gamma, saturation, smoothing, minimum level, fps
 - **Hands-on checks** — identify the first LED, chase, colour sweep, static
   colour, all-off
 
 Only what applies is shown. Screen layout, saturation, smoothing, minimum level,
 fps and "identify the first LED" appear in ambilight mode; Music appears in music
-mode, and Colour in solid colour mode, where it replaces the static colour
-check. The address is for Wi-Fi adapters, colour order for USB ones.
+mode. Colour appears in music and solid colour modes, Effect in solid colour
+mode, where Colour replaces the static colour check. The address is for Wi-Fi adapters, colour order for USB ones.
 
 Edits save themselves after a short pause.
 
-## Solid colour and brightness
+## Colour and effects
+
+| Mode | Colour | Light effect |
+|---|---|---|
+| `color` (solid colour) | yours | yours: static, blink, breathe, sweep |
+| `music` | yours | driven by the audio, in the `music_mode` style |
+| `ambilight` | from the screen | none |
+
+Colour is shared by solid colour and music modes, and runs from the first LED to
+the last:
 
 ```bash
-skydimo set mode=color color="#ff8800"   # or a name, or r,g,b
+skydimo set mode=color color_style=solid color="#ff8800"
+skydimo set color_style=gradient gradient='[["red",0],["#a00050",0.35],["blue",1]]'
+skydimo set color_style=rainbow
+skydimo set effect=breathe effect_speed=1.5
 skydimo set brightness=0.4               # 0..1
 systemctl --user start skydimo           # if the engine is not already running
 ```
 
-A running engine applies new colours and brightness at once. `gamma` applies
-here as in the other modes. `skydimo set mode=ambilight` (or `music`) switches
-back. `skydimo color <c>` is different: a one-off for when the engine is stopped.
+A running engine applies colour, effect and brightness changes at once. `gamma`
+applies here as in the other modes. `skydimo color <c>` is different: a one-off
+for when the engine is stopped.
 
 ## Tuning from the terminal
 
@@ -145,7 +158,7 @@ One unit runs whichever mode the config names, so switching modes does not mean
 switching services.
 
 - **Picture settings** — brightness, gamma, saturation, smoothing, minimum
-  level, music gain, solid colour — are re-read live, about twice a second. No restart, no gap.
+  level, music gain, colour and effect — are re-read live, about twice a second. No restart, no gap.
 - **Structural settings** — LED count, layout, colour order, mode, frame rate,
   capture size — need the engine rebuilt. It notices, tears down and re-enters
   itself in-process; the service keeps running throughout.
@@ -213,7 +226,7 @@ skydimo set port=192.168.1.38 led_count=144   # count: http://<ip>/json/info
 
 The realtime UDP ports (DRGB, DDP, E1.31, Art-Net) are closed on the vendor
 firmware, which is why WebSocket is used. `color_order` is ignored (WLED has its
-own setting). While ambilight or music mode runs, WLED's master brightness is held
+own setting). While the engine runs, WLED's master brightness is held
 at 255, so use `brightness` here to set the level. When the engine closes the
 connection, your WLED brightness and previous effect are restored.
 
