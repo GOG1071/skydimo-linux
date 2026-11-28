@@ -88,7 +88,8 @@ them on the next frame, so they tell you to stop the service instead.
 ## The GUI
 
 - **Service** — start/stop, start-at-login, ambilight/music mode
-- **Strip** — LED count, colour order
+- **Connection** — USB or Wi-Fi (WLED), and the Wi-Fi adapter's address
+- **Strip** — LED count, colour order (USB only)
 - **Layout** — sides covered, first-LED corner, winding direction, LEDs per edge
   (auto-split from the detected display aspect ratio, or type your own), sample depth
 - **Picture** — brightness, gamma, saturation, smoothing, minimum level, fps
@@ -184,7 +185,7 @@ toggle DTR on open; pyserial and Hyperion do not.
 
 The Wi-Fi variant runs WLED. Point `port` at its address and frames go to its
 WebSocket as per-LED colours (about 18 fps on an ESP8266), with no serial
-handshake:
+handshake. Pick **Wi-Fi (WLED)** under **Connection** in the GUI, or:
 
 ```
 skydimo set port=192.168.1.38 led_count=144   # count: http://<ip>/json/info

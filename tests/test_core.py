@@ -66,6 +66,26 @@ class TestNetworkTransport(unittest.TestCase):
         self.assertEqual(sum(len(m["seg"][0]["i"]) - 1 for m in sent), 400)
 
 
+class TestPortFromUserInput(unittest.TestCase):
+    def test_address_is_reduced_to_host(self):
+        from skydimo.device import normalize_address
+        for typed in ("192.168.1.38", " http://192.168.1.38/ ",
+                      "ws://192.168.1.38/ws", "wled://192.168.1.38"):
+            self.assertEqual(normalize_address(typed), "192.168.1.38", typed)
+        self.assertEqual(normalize_address("wled.local:8080"), "wled.local:8080")
+
+    def test_blank_or_device_path_is_not_an_address(self):
+        from skydimo.device import normalize_address
+        for typed in ("", "   ", "/dev/ttyUSB0"):
+            self.assertEqual(normalize_address(typed), "", typed)
+
+    def test_switching_to_usb(self):
+        from skydimo.device import usb_port
+        self.assertEqual(usb_port("192.168.1.38"), "auto")
+        self.assertEqual(usb_port("auto"), "auto")
+        self.assertEqual(usb_port("/dev/ttyUSB1"), "/dev/ttyUSB1")
+
+
 class TestFrameFormat(unittest.TestCase):
     def test_header_plain(self):
         # 3 LEDs, no white calibration -> 'T','n','h', count-1 big-endian, xor check

@@ -96,6 +96,22 @@ def target_host(port: str) -> str:
     return port.split("://", 1)[-1].rstrip("/")
 
 
+def normalize_address(text: str) -> str:
+    """Reduce typed input ("http://wled.local/ws") to "host[:port]".
+
+    Returns "" for blank input or a device path, neither of which is a host.
+    """
+    text = text.strip()
+    if text.startswith("/"):
+        return ""
+    return target_host(text).split("/", 1)[0]
+
+
+def usb_port(current: str) -> str:
+    """The `port` to save for USB: keep a pinned /dev path, else auto-detect."""
+    return "auto" if current != "auto" and is_network(current) else current
+
+
 def wled_json(host: str, path: str, body: dict | None = None, timeout: float = 3.0):
     """GET (or POST `body` to) a WLED JSON endpoint. Raises OSError if unreachable."""
     req = urllib.request.Request(f"http://{host}/json/{path}")
