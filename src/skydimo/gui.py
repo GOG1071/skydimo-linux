@@ -27,12 +27,13 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from . import config as cfgmod
 from . import layout as layoutmod
 from . import service
 from .calibrate import screen_geometry
+from .colors import parse_color
 from .device import (
     COLOR_ORDERS,
     Skydimo,
@@ -48,8 +49,9 @@ CORNER_KEYS = ["tl", "tr", "br", "bl"]
 LINK_LABELS = ["USB adapter", "Wi-Fi (WLED)"]
 LINK_USB, LINK_WIFI = 0, 1
 ORDER_KEYS = ["rgb", "bgr", "rbg", "brg", "gbr", "grb"]
-MODE_KEYS = ["ambilight", "music"]
-MODE_LABELS = ["Ambilight (follow the screen)", "Music (follow the audio)"]
+MODE_KEYS = ["ambilight", "music", "color"]
+MODE_LABELS = ["Ambilight (follow the screen)", "Music (follow the audio)",
+               "Solid colour"]
 MUSIC_KEYS = ["spectrum", "vu", "pulse"]
 MUSIC_LABELS = ["Spectrum", "VU meter", "Pulse"]
 
@@ -94,6 +96,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self._build_adapter(page)
         self._build_layout(page)
         self._build_music(page)
+        self._build_color(page)
         self._build_picture(page)
         self._build_actions(page)
 
@@ -250,6 +253,18 @@ class SkydimoWindow(Adw.ApplicationWindow):
         g.add(self.row_gain)
         page.add(g)
 
+    def _build_color(self, page):
+        g = self.grp_color = Adw.PreferencesGroup(title="Colour")
+        row = Adw.ActionRow(title="Strip colour",
+                            subtitle="Held while the engine runs")
+        self.btn_color = Gtk.ColorDialogButton(
+            dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER
+        )
+        self.btn_color.connect("notify::rgba", self._on_change_live)
+        row.add_suffix(self.btn_color)
+        g.add(row)
+        page.add(g)
+
     def _build_actions(self, page):
         g = Adw.PreferencesGroup(
             title="Hands-on checks",
@@ -278,7 +293,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         row.add_suffix(b)
         g.add(row)
 
-        row = Adw.ActionRow(title="Static colour",
+        row = self.row_static = Adw.ActionRow(title="Static colour",
                             subtitle="Hold one colour on the strip")
         self.color_btn = Gtk.ColorDialogButton(
             dialog=Gtk.ColorDialog(), valign=Gtk.Align.CENTER
@@ -330,6 +345,13 @@ class SkydimoWindow(Adw.ApplicationWindow):
             MUSIC_KEYS.index(mm) if mm in MUSIC_KEYS else 0
         )
         self.row_gain.set_value(float(c.get("music_gain", 1.0)))
+        try:
+            rgb = parse_color(c["color"])
+        except ValueError:
+            rgb = parse_color(cfgmod.DEFAULTS["color"])
+        rgba = Gdk.RGBA()
+        rgba.parse("#%02x%02x%02x" % rgb)
+        self.btn_color.set_rgba(rgba)
         self._refresh_visibility()
         self._refresh_edge_label()
         self._tick_status()
@@ -466,13 +488,17 @@ class SkydimoWindow(Adw.ApplicationWindow):
     def _refresh_visibility(self):
         """Show only what the selected adapter type and mode make use of."""
         wifi = self.row_link.get_selected() == LINK_WIFI
-        ambilight = MODE_KEYS[self.row_mode.get_selected()] == "ambilight"
+        mode = MODE_KEYS[self.row_mode.get_selected()]
+        ambilight = mode == "ambilight"
 
         self.row_address.set_visible(wifi)
         self.row_order.set_visible(not wifi)  # WLED has its own colour order
 
-        self.grp_music.set_visible(not ambilight)
-        # The music engine reads only brightness and gamma from Picture.
+        self.grp_music.set_visible(mode == "music")
+        self.grp_color.set_visible(mode == "color")
+        # The mode's own picker replaces the one-off colour check.
+        self.row_static.set_visible(mode != "color")
+        # Music and solid colour read only brightness and gamma from Picture.
         for widget in (self.grp_layout, self.row_sat, self.row_smooth,
                        self.row_floor, self.row_fps, self.row_identify):
             widget.set_visible(ambilight)
@@ -520,6 +546,10 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.cfg["fps"] = int(self.row_fps.get_value())
         self.cfg["music_mode"] = MUSIC_KEYS[self.row_music.get_selected()]
         self.cfg["music_gain"] = round(self.row_gain.get_value(), 3)
+        rgba = self.btn_color.get_rgba()
+        self.cfg["color"] = "#%02x%02x%02x" % tuple(
+            round(v * 255) for v in (rgba.red, rgba.green, rgba.blue)
+        )
 
     def _on_change_live(self, *_):
         if self._loading:

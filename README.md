@@ -19,6 +19,7 @@ implements it, and on X11.
 
 - **Ambilight** — screen edges mirrored onto the strip, ~45 fps
 - **Music-reactive** — spectrum, VU meter, or pulse, following whatever is playing
+- **Solid colour** — one colour at the brightness you choose, kept by the service
 - **A GTK4/libadwaita GUI** for every setting, with hands-on wiring checks
 - **A systemd user service** that follows your config and starts at login
 - **A CLI** for static colours, tests, calibration and scripting
@@ -87,22 +88,36 @@ them on the next frame, so they tell you to stop the service instead.
 
 ## The GUI
 
-- **Service** — start/stop, start-at-login, ambilight/music mode
+- **Service** — start/stop, start-at-login, ambilight/music/solid colour mode
 - **Adapter and strip** — USB or Wi-Fi (WLED), the Wi-Fi address, LED count,
   colour order
 - **Screen layout** — sides covered, first-LED corner, winding direction, LEDs per
   edge (auto-split from the detected display aspect ratio, or type your own),
   sample depth
 - **Music** — style and gain
+- **Colour** — the strip colour in solid colour mode
 - **Picture** — brightness, gamma, saturation, smoothing, minimum level, fps
 - **Hands-on checks** — identify the first LED, chase, colour sweep, static
   colour, all-off
 
 Only what applies is shown. Screen layout, saturation, smoothing, minimum level,
 fps and "identify the first LED" appear in ambilight mode; Music appears in music
-mode. The address is for Wi-Fi adapters, colour order for USB ones.
+mode, and Colour in solid colour mode, where it replaces the static colour
+check. The address is for Wi-Fi adapters, colour order for USB ones.
 
 Edits save themselves after a short pause.
+
+## Solid colour and brightness
+
+```bash
+skydimo set mode=color color="#ff8800"   # or a name, or r,g,b
+skydimo set brightness=0.4               # 0..1
+systemctl --user start skydimo           # if the engine is not already running
+```
+
+A running engine applies new colours and brightness at once. `gamma` applies
+here as in the other modes. `skydimo set mode=ambilight` (or `music`) switches
+back. `skydimo color <c>` is different: a one-off for when the engine is stopped.
 
 ## Tuning from the terminal
 
@@ -130,7 +145,7 @@ One unit runs whichever mode the config names, so switching modes does not mean
 switching services.
 
 - **Picture settings** — brightness, gamma, saturation, smoothing, minimum
-  level, music gain — are re-read live, about twice a second. No restart, no gap.
+  level, music gain, solid colour — are re-read live, about twice a second. No restart, no gap.
 - **Structural settings** — LED count, layout, colour order, mode, frame rate,
   capture size — need the engine rebuilt. It notices, tears down and re-enters
   itself in-process; the service keeps running throughout.
