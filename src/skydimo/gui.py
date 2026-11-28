@@ -33,6 +33,7 @@ from . import config as cfgmod
 from . import layout as layoutmod
 from . import service
 from .calibrate import screen_geometry
+from . import paint
 from .colors import parse_color
 from .device import (
     COLOR_ORDERS,
@@ -41,6 +42,7 @@ from .device import (
     normalize_address,
     usb_port,
 )
+from .gradient_bar import GradientBar
 
 APP_ID = "org.theonestudio.Skydimo"
 
@@ -54,6 +56,28 @@ MODE_LABELS = ["Ambilight (follow the screen)", "Music (follow the audio)",
                "Solid colour"]
 MUSIC_KEYS = ["spectrum", "vu", "pulse"]
 MUSIC_LABELS = ["Spectrum", "VU meter", "Pulse"]
+STYLE_LABELS = ["One colour", "Gradient", "Rainbow"]  # paint.COLOR_STYLES order
+EFFECT_LABELS = ["Static", "Blink", "Breathe", "Sweep"]  # paint.EFFECTS order
+
+
+def _hex(rgb) -> str:
+    return "#%02x%02x%02x" % tuple(rgb)
+
+
+def _to_gdk(rgb) -> Gdk.RGBA:
+    rgba = Gdk.RGBA()
+    rgba.parse(_hex(rgb))
+    return rgba
+
+
+def _from_gdk(rgba) -> tuple:
+    return tuple(round(v * 255) for v in (rgba.red, rgba.green, rgba.blue))
+
+
+def _color_button() -> Gtk.ColorDialogButton:
+    return Gtk.ColorDialogButton(
+        dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER
+    )
 
 
 def _spin(lower, upper, step, value, digits=0, page=None):
@@ -70,6 +94,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
                          default_height=800)
         self.cfg = cfgmod.load()
         self._loading = True
+        self._syncing = False  # filling the stop fields from the gradient bar
         self._save_timer: int | None = None
         self._busy = False
 
@@ -97,6 +122,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self._build_layout(page)
         self._build_music(page)
         self._build_color(page)
+        self._build_effect(page)
         self._build_picture(page)
         self._build_actions(page)
 
@@ -255,15 +281,93 @@ class SkydimoWindow(Adw.ApplicationWindow):
 
     def _build_color(self, page):
         g = self.grp_color = Adw.PreferencesGroup(title="Colour")
-        row = Adw.ActionRow(title="Strip colour",
-                            subtitle="Held while the engine runs")
-        self.btn_color = Gtk.ColorDialogButton(
-            dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER
+        self.row_style = Adw.ComboRow(
+            title="Colour type", model=Gtk.StringList.new(STYLE_LABELS)
         )
+        self.row_style.connect("notify::selected", self._on_style_changed)
+        g.add(self.row_style)
+
+        self.row_color = Adw.ActionRow(title="Strip colour")
+        self.btn_color = _color_button()
         self.btn_color.connect("notify::rgba", self._on_change_live)
-        row.add_suffix(self.btn_color)
-        g.add(row)
+        self.row_color.add_suffix(self.btn_color)
+        g.add(self.row_color)
+
+        self.row_bar = Adw.PreferencesRow(activatable=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                      margin_top=10, margin_bottom=10,
+                      margin_start=12, margin_end=12)
+        box.append(Gtk.Label(
+            label="First LED to last. Click the bar to add a colour, "
+                  "drag a dot to move it.",
+            xalign=0, wrap=True, css_classes=["dim-label", "caption"]))
+        self.bar = GradientBar()
+        self.bar.connect("changed", self._on_change_live)
+        self.bar.connect("selected", self._on_stop_selected)
+        box.append(self.bar)
+        self.row_bar.set_child(box)
+        g.add(self.row_bar)
+
+        self.row_stop = Adw.ActionRow(title="Selected colour")
+        self.btn_stop = _color_button()
+        self.btn_stop.connect("notify::rgba", self._on_stop_color)
+        self.row_stop.add_suffix(self.btn_stop)
+        self.btn_add = Gtk.Button(icon_name="list-add-symbolic",
+                                  valign=Gtk.Align.CENTER,
+                                  tooltip_text="Add a colour")
+        self.btn_add.connect("clicked", lambda *_: self.bar.add_in_widest_gap())
+        self.row_stop.add_suffix(self.btn_add)
+        self.btn_remove = Gtk.Button(icon_name="list-remove-symbolic",
+                                     valign=Gtk.Align.CENTER,
+                                     tooltip_text="Remove the selected colour")
+        self.btn_remove.connect("clicked", lambda *_: self.bar.remove_selected())
+        self.row_stop.add_suffix(self.btn_remove)
+        g.add(self.row_stop)
+
+        self.row_pos = _spin(0, 100, 1, 0)
+        self.row_pos.set_title("Position (%)")
+        self.row_pos.set_subtitle("Where the selected colour sits on the strip")
+        self.row_pos.connect("notify::value", self._on_stop_position)
+        g.add(self.row_pos)
         page.add(g)
+
+    def _build_effect(self, page):
+        g = self.grp_effect = Adw.PreferencesGroup(title="Effect")
+        self.row_effect = Adw.ComboRow(
+            title="Light effect", model=Gtk.StringList.new(EFFECT_LABELS)
+        )
+        self.row_effect.connect("notify::selected", self._on_style_changed)
+        g.add(self.row_effect)
+        self.row_speed = _spin(0.1, 5.0, 0.1, 1.0, digits=1)
+        self.row_speed.set_title("Speed")
+        self.row_speed.connect("notify::value", self._on_change_live)
+        g.add(self.row_speed)
+        page.add(g)
+
+    # -- colour handlers ------------------------------------------------
+
+    def _on_style_changed(self, *_):
+        if self._loading:
+            return
+        self._refresh_visibility()
+        self._on_change_live()
+
+    def _on_stop_selected(self, *_):
+        """Show the selected stop in the fields under the bar."""
+        color, position = self.bar.stops[self.bar.index]
+        self._syncing = True
+        self.btn_stop.set_rgba(_to_gdk(color))
+        self.row_pos.set_value(round(position * 100))
+        self._syncing = False
+        self.btn_remove.set_sensitive(len(self.bar.stops) > 2)
+
+    def _on_stop_color(self, *_):
+        if not self._syncing:
+            self.bar.set_selected_color(_from_gdk(self.btn_stop.get_rgba()))
+
+    def _on_stop_position(self, *_):
+        if not self._syncing:
+            self.bar.set_selected_position(self.row_pos.get_value() / 100)
 
     def _build_actions(self, page):
         g = Adw.PreferencesGroup(
@@ -349,9 +453,20 @@ class SkydimoWindow(Adw.ApplicationWindow):
             rgb = parse_color(c["color"])
         except ValueError:
             rgb = parse_color(cfgmod.DEFAULTS["color"])
-        rgba = Gdk.RGBA()
-        rgba.parse("#%02x%02x%02x" % rgb)
-        self.btn_color.set_rgba(rgba)
+        self.btn_color.set_rgba(_to_gdk(rgb))
+        try:
+            stops = paint.parse_gradient(c["gradient"])
+        except ValueError:
+            stops = paint.parse_gradient(cfgmod.DEFAULTS["gradient"])
+        self.bar.set_stops(stops)
+        style, effect = c["color_style"], c["effect"]
+        self.row_style.set_selected(
+            paint.COLOR_STYLES.index(style) if style in paint.COLOR_STYLES else 0
+        )
+        self.row_effect.set_selected(
+            paint.EFFECTS.index(effect) if effect in paint.EFFECTS else 0
+        )
+        self.row_speed.set_value(float(c["effect_speed"]))
         self._refresh_visibility()
         self._refresh_edge_label()
         self._tick_status()
@@ -495,7 +610,16 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.row_order.set_visible(not wifi)  # WLED has its own colour order
 
         self.grp_music.set_visible(mode == "music")
-        self.grp_color.set_visible(mode == "color")
+        # Ambilight takes its colour from the screen; only solid mode has its
+        # effect chosen by hand (music mode's comes from the audio).
+        self.grp_color.set_visible(not ambilight)
+        self.grp_effect.set_visible(mode == "color")
+        style = paint.COLOR_STYLES[self.row_style.get_selected()]
+        self.row_color.set_visible(style == "solid")
+        for widget in (self.row_bar, self.row_stop, self.row_pos):
+            widget.set_visible(style == "gradient")
+        self.row_speed.set_visible(
+            paint.EFFECTS[self.row_effect.get_selected()] != "static")
         # The mode's own picker replaces the one-off colour check.
         self.row_static.set_visible(mode != "color")
         # Music and solid colour read only brightness and gamma from Picture.
@@ -546,10 +670,14 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.cfg["fps"] = int(self.row_fps.get_value())
         self.cfg["music_mode"] = MUSIC_KEYS[self.row_music.get_selected()]
         self.cfg["music_gain"] = round(self.row_gain.get_value(), 3)
-        rgba = self.btn_color.get_rgba()
-        self.cfg["color"] = "#%02x%02x%02x" % tuple(
-            round(v * 255) for v in (rgba.red, rgba.green, rgba.blue)
-        )
+        self.cfg["color"] = _hex(_from_gdk(self.btn_color.get_rgba()))
+        self.cfg["color_style"] = paint.COLOR_STYLES[self.row_style.get_selected()]
+        self.cfg["gradient"] = [
+            [_hex(color), round(position, 3)]
+            for color, position in self.bar.ordered()
+        ]
+        self.cfg["effect"] = paint.EFFECTS[self.row_effect.get_selected()]
+        self.cfg["effect_speed"] = round(self.row_speed.get_value(), 2)
 
     def _on_change_live(self, *_):
         if self._loading:

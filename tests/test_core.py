@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from skydimo import layout, music
+from skydimo import layout, music, paint
 from skydimo.device import COLOR_ORDERS, Skydimo
 from skydimo.render import Shaper, gamma_lut
 
@@ -367,22 +367,22 @@ class TestMusic(unittest.TestCase):
         levels = np.linspace(0, 1, 16)
         for leds in (1, 2, 59, 60, 118, 133):
             for frame in (
-                music._frame_spectrum(levels, leds),
-                music._frame_pulse(levels, leds),
-                music._frame_vu(0.4, leds, 1.0),
+                music._levels_spectrum(levels, leds),
+                music._levels_pulse(levels, leds),
+                music._levels_vu(0.4, leds, 1.0),
             ):
-                self.assertEqual(frame.shape, (leds, 3), leds)
+                self.assertEqual(frame.shape, (leds,), leds)
                 self.assertTrue(frame.min() >= 0.0)
-                self.assertTrue(frame.max() <= 255.001)
+                self.assertTrue(frame.max() <= 1.0)
 
     def test_spectrum_is_mirrored(self):
         levels = np.linspace(0, 1, 16)
-        frame = music._frame_spectrum(levels, 60)
+        frame = music._levels_spectrum(levels, 60)
         np.testing.assert_allclose(frame[0], frame[-1], atol=1e-9)
         np.testing.assert_allclose(frame[29], frame[30], atol=1e-9)
 
     def test_hsv_primaries(self):
-        rgb = music._hsv_to_rgb(np.array([0.0, 1 / 3, 2 / 3]), 1.0, np.ones(3))
+        rgb = paint.hsv_to_rgb(np.array([0.0, 1 / 3, 2 / 3]), 1.0, np.ones(3))
         np.testing.assert_allclose(rgb[0], [255, 0, 0], atol=1)
         np.testing.assert_allclose(rgb[1], [0, 255, 0], atol=1)
         np.testing.assert_allclose(rgb[2], [0, 0, 255], atol=1)
@@ -447,7 +447,8 @@ class TestFindPort(unittest.TestCase):
 
 class TestSolidColour(unittest.TestCase):
     CFG = {"led_count": 3, "color": "#ff8000", "brightness": 1.0, "gamma": 1.0,
-           "port": "auto", "color_order": "rgb"}
+           "port": "auto", "color_order": "rgb", "color_style": "solid",
+           "effect": "static", "effect_speed": 1.0}
 
     def test_parse_color_forms(self):
         from skydimo.colors import parse_color
@@ -459,7 +460,7 @@ class TestSolidColour(unittest.TestCase):
 
     def test_brightness_scales_every_led(self):
         from skydimo import solid
-        out = solid.frame({**self.CFG, "brightness": 0.5})
+        out = solid.renderer({**self.CFG, "brightness": 0.5})(0.0)
         self.assertEqual(out.tolist(), [[127, 64, 0]] * 3)
 
     def test_edits_apply_live_and_bad_colour_is_ignored(self):
@@ -486,6 +487,63 @@ class TestSolidColour(unittest.TestCase):
              mock.patch.object(config, "load",
                                return_value={**self.CFG, "mode": "music"}):
             self.assertEqual(solid.run(self.CFG), "restart")
+
+
+class TestColourAndEffect(unittest.TestCase):
+    CFG = {"color_style": "gradient", "color": "red",
+           "gradient": [["blue", 1.0], ["red", 0.0], ["#00ff00", 0.25]]}
+
+    def test_gradient_stops_sit_where_they_are_put(self):
+        out = paint.palette(self.CFG, 5)
+        self.assertEqual(out[0].tolist(), [255, 0, 0])
+        self.assertEqual(out[1].tolist(), [0, 255, 0])
+        self.assertEqual(out[4].tolist(), [0, 0, 255])
+
+    def test_bad_gradients_are_rejected(self):
+        for bad in ([["red", 0]], [["red", 0], ["blue", 2]], [["nope", 0], ["red", 1]],
+                    "red", None, [["red"], ["blue"]]):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                paint.parse_gradient(bad)
+
+    def test_rainbow_ignores_the_picked_colour(self):
+        out = paint.palette({**self.CFG, "color_style": "rainbow"}, 3)
+        self.assertEqual(out.round().tolist(),
+                         [[255, 0, 0], [0, 255, 0], [0, 0, 255]])
+
+    def test_effects_over_time(self):
+        level = lambda name, t, **kw: paint.effect_levels(name, t, 5, **kw)
+        self.assertEqual(level("static", 9.0).tolist(), [1] * 5)
+        self.assertEqual(level("blink", 0.1).tolist(), [1] * 5)
+        self.assertEqual(level("blink", 0.6).tolist(), [0] * 5)
+        self.assertEqual(level("blink", 0.3, speed=2.0).tolist(), [0] * 5)
+        self.assertAlmostEqual(float(level("breathe", 0.0)[0]), 0.0)
+        self.assertAlmostEqual(float(level("breathe", 2.0)[0]), 1.0)
+        self.assertEqual(int(level("sweep", 1.25).argmax()), 2)
+        with self.assertRaises(ValueError):
+            level("strobe", 0.0)
+
+
+class TestMusicEngineColour(unittest.TestCase):
+    def test_audio_moves_the_light_in_the_chosen_colour(self):
+        import io
+        from unittest import mock
+        from skydimo import config
+        t = np.arange(music.CHUNK) / music.RATE
+        mono = (0.5 * np.sin(2 * np.pi * 1000 * t) * 32767).astype("<i2")
+        chunk = np.repeat(mono, music.CHANNELS).tobytes()
+        cfg = {**config.DEFAULTS, "led_count": 12, "color": "#0000ff",
+               "music_mode": "pulse", "gamma": 1.0}
+        with mock.patch.object(music, "Skydimo") as dev, \
+             mock.patch.object(music, "_monitor_source", return_value="x"), \
+             mock.patch.object(music, "_open_stream") as stream, \
+             mock.patch("builtins.print"):
+            stream.return_value.stdout = io.BytesIO(chunk * 3)
+            music.run(cfg)
+        frames = [c.args[0] for c in dev.return_value.write.call_args_list]
+        self.assertEqual(len(frames), 3)
+        for frame in frames:
+            self.assertTrue((frame[:, :2] == 0).all())
+        self.assertGreater(int(frames[-1][:, 2].max()), 0)
 
 
 if __name__ == "__main__":

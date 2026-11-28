@@ -4,13 +4,15 @@ Taps the default output's monitor source through PipeWire's PulseAudio layer
 (`parec`), so it reacts to whatever the machine is actually playing rather than
 to a microphone.
 
-Modes
------
+A style decides only how the light moves; the colour of each LED comes from the
+colour settings (see `paint.palette`).
+
+Styles
+------
 spectrum  a mirrored frequency spectrum: bass at the strip's centre, treble at
-          the ends, hue following the band
-vu        a level meter that fills outward from the centre, green -> red
-pulse     the whole strip in one colour; brightness follows loudness, hue
-          follows the spectral centroid
+          the ends
+vu        a level meter that fills outward from the centre
+pulse     the whole strip flashes; brightness follows loudness
 """
 
 from __future__ import annotations
@@ -23,13 +25,14 @@ import numpy as np
 
 from . import config as cfgmod
 from .device import Skydimo
+from .paint import palette
 from .render import Shaper
 
 RATE = 44100
 CHANNELS = 2
 CHUNK = 1024  # frames per read -> ~23ms, ~43 updates/sec
 
-# Perceptually spaced band edges (Hz) used by the spectrum/pulse modes.
+# Perceptually spaced band edges (Hz) used by the spectrum/pulse styles.
 F_MIN, F_MAX = 40.0, 14000.0
 
 
@@ -66,28 +69,6 @@ def _open_stream(device: str) -> subprocess.Popen:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
-
-
-def _hsv_to_rgb(h: np.ndarray, s: float, v: np.ndarray) -> np.ndarray:
-    """Vectorised HSV->RGB. h in 0..1, returns (n, 3) float 0..255."""
-    h = np.asarray(h, dtype=np.float64) % 1.0
-    v = np.asarray(v, dtype=np.float64)
-    i = np.floor(h * 6.0)
-    f = h * 6.0 - i
-    p = v * (1.0 - s)
-    q = v * (1.0 - s * f)
-    t = v * (1.0 - s * (1.0 - f))
-    i = i.astype(int) % 6
-    out = np.empty((h.size, 3), dtype=np.float64)
-    for idx, (r, g, b) in enumerate(
-        [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)]
-    ):
-        m = i == idx
-        if m.any():
-            out[m, 0] = np.broadcast_to(r, h.shape)[m]
-            out[m, 1] = np.broadcast_to(g, h.shape)[m]
-            out[m, 2] = np.broadcast_to(b, h.shape)[m]
-    return out * 255.0
 
 
 class Analyser:
@@ -128,36 +109,24 @@ class Analyser:
         return self._levels.copy(), rms
 
 
-def _frame_spectrum(levels: np.ndarray, leds: int) -> np.ndarray:
+def _levels_spectrum(levels: np.ndarray, leds: int) -> np.ndarray:
     """Mirror the bands outward from the strip's centre."""
     half = (leds + 1) // 2
     idx = np.linspace(0, levels.size - 1, half)
     v = np.interp(idx, np.arange(levels.size), levels)
-    hue = np.linspace(0.0, 0.72, half)  # red (bass) -> violet (treble)
-    right = _hsv_to_rgb(hue, 1.0, v)
-    left = right[::-1]
-    return np.vstack([left, right])[:leds]
+    return np.concatenate([v[::-1], v])[:leds]
 
 
-def _frame_vu(rms: float, leds: int, agc: float) -> np.ndarray:
+def _levels_vu(rms: float, leds: int, agc: float) -> np.ndarray:
     level = float(np.clip(rms / max(agc, 1e-4), 0.0, 1.0)) ** 0.5
     half = (leds + 1) // 2
-    lit = int(round(level * half))
-    hue = np.linspace(0.33, 0.0, half)  # green -> red
     v = np.zeros(half)
-    v[:lit] = 1.0
-    right = _hsv_to_rgb(hue, 1.0, v)
-    return np.vstack([right[::-1], right])[:leds]
+    v[:int(round(level * half))] = 1.0
+    return np.concatenate([v[::-1], v])[:leds]
 
 
-def _frame_pulse(levels: np.ndarray, leds: int) -> np.ndarray:
-    energy = float(levels.mean())
-    centroid = float(
-        (levels * np.arange(levels.size)).sum() / max(levels.sum(), 1e-6)
-    ) / max(levels.size - 1, 1)
-    hue = np.full(leds, 0.66 - 0.66 * centroid)  # blue (bass) -> red (treble)
-    v = np.full(leds, np.clip(energy * 1.6, 0.0, 1.0))
-    return _hsv_to_rgb(hue, 1.0, v)
+def _levels_pulse(levels: np.ndarray, leds: int) -> np.ndarray:
+    return np.full(leds, np.clip(float(levels.mean()) * 1.6, 0.0, 1.0))
 
 
 def run(cfg: dict, mode: str | None = None, stop_check=None) -> str | None:
@@ -166,6 +135,10 @@ def run(cfg: dict, mode: str | None = None, stop_check=None) -> str | None:
     mode = mode or cfg.get("music_mode", "spectrum")
     if mode not in ("spectrum", "vu", "pulse"):
         raise SystemExit(f"unknown music mode {mode!r}")
+    try:
+        colors = palette(cfg, leds)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
 
     device = _monitor_source()
     proc = _open_stream(device)
@@ -180,7 +153,7 @@ def run(cfg: dict, mode: str | None = None, stop_check=None) -> str | None:
         leds,
         brightness=cfg["brightness"],
         gamma=cfg["gamma"],
-        saturation=1.0,          # the modes already emit saturated colour
+        saturation=1.0,          # show the chosen colour as it is
         smoothing=0.0,           # the analyser does its own smoothing
         min_level=0,
     )
@@ -217,6 +190,10 @@ def run(cfg: dict, mode: str | None = None, stop_check=None) -> str | None:
                         result = "restart"
                         break
                     shaper.update(brightness=new["brightness"], gamma=new["gamma"])
+                    try:
+                        colors = palette(new, leds)
+                    except ValueError as exc:
+                        print(f"keeping the current colour: {exc}", flush=True)
                     analyser.gain = float(new.get("music_gain", 1.0))
                     analyser.smoothing = float(
                         np.clip(new.get("music_smoothing", 0.25), 0.0, 0.95)
@@ -235,13 +212,13 @@ def run(cfg: dict, mode: str | None = None, stop_check=None) -> str | None:
             rms_agc = max(rms, rms_agc * 0.995, 1e-4)
 
             if mode == "spectrum":
-                frame = _frame_spectrum(levels, leds)
+                level = _levels_spectrum(levels, leds)
             elif mode == "vu":
-                frame = _frame_vu(rms, leds, rms_agc)
+                level = _levels_vu(rms, leds, rms_agc)
             else:
-                frame = _frame_pulse(levels, leds)
+                level = _levels_pulse(levels, leds)
 
-            dev.write(shaper(frame))
+            dev.write(shaper(colors * level[:, None]))
     except KeyboardInterrupt:
         pass
     finally:
