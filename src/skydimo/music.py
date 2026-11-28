@@ -190,6 +190,7 @@ def run(cfg: dict, mode: str | None = None, stop_check=None) -> str | None:
         color_order=cfg["color_order"],
         white_cal=cfg.get("white_cal"),
     )
+    dev.boost_brightness()
     print(
         f"Music mode '{mode}' running on {dev.port} ({leds} LEDs), "
         f"listening to {device}. Ctrl-C to stop."

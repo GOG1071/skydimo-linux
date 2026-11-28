@@ -44,7 +44,8 @@ per-LED colours, and none of the serial handshake applies:
 The stock realtime UDP ports (DRGB/DDP/E1.31/Art-Net) are closed on this
 firmware, so UDP is not an option. WLED owns the colour order, so `color_order`
 is ignored. The strip keeps its last picture until told otherwise, so the
-effect running before we connected is restored on close.
+effect running before we connected is restored on close. The engines also hold
+WLED's master brightness at 255 while running and put it back afterwards.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import sys
 import time
 import urllib.request
 
@@ -145,6 +147,8 @@ def find_port() -> str:
 
 class Skydimo:
     """A connected Skydimo LED adapter."""
+
+    _boosted = False  # True once we have overridden WLED's master brightness
 
     def __init__(
         self,
@@ -241,6 +245,24 @@ class Skydimo:
             f"{self.net_info.get('name', '')}".strip().encode()
         )
 
+    def boost_brightness(self) -> None:
+        """Run WLED at full master brightness until close(). No-op over serial.
+
+        WLED scales every pixel by its own brightness, so a low setting turns
+        dim screen colours completely off. The engines call this so that the
+        `brightness` config value alone decides the level.
+        """
+        if self._ws is None:
+            return
+        self._boosted = True
+        wled_json(self._host, "state", {"on": True, "bri": 255})
+
+    def _restore_brightness(self) -> None:
+        saved = {k: self._net_state[k] for k in ("on", "bri") if k in self._net_state}
+        if saved:
+            wled_json(self._host, "state", saved)
+        self._boosted = False
+
     def _restore_network(self) -> None:
         """Put back the effect that was running before we took over."""
         seg = (self._net_state.get("seg") or [{}])[0]
@@ -282,6 +304,12 @@ class Skydimo:
                     self._restore_network()
                 except Exception:
                     pass
+            if self._boosted:
+                try:
+                    self._restore_brightness()
+                except Exception as exc:
+                    print(f"could not restore WLED brightness: {exc}",
+                          file=sys.stderr)
         elif self.s is not None and blank:
             try:
                 self.fill(0, 0, 0)
@@ -345,6 +373,21 @@ class Skydimo:
                  "seg": [{"id": 0, "i": [start, *hexes[start:start + WS_CHUNK]]}]},
                 separators=(",", ":"),
             ))
+        self._drain_ws()
+
+    def _drain_ws(self) -> None:
+        """Discard what WLED has pushed to us.
+
+        WLED sends state updates to every client. Left unread they fill the
+        receive queue, the library stops reading the socket, the keepalive pong
+        is never seen and the connection drops with "ping timeout".
+        """
+        assert self._ws is not None
+        try:
+            while True:
+                self._ws.recv(timeout=0)
+        except TimeoutError:
+            pass
 
     def write(self, pixels) -> None:
         """Send one frame from an iterable of (r, g, b) triples."""

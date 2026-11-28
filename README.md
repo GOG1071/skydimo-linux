@@ -193,8 +193,9 @@ skydimo set port=192.168.1.38 led_count=144   # count: http://<ip>/json/info
 
 The realtime UDP ports (DRGB, DDP, E1.31, Art-Net) are closed on the vendor
 firmware, which is why WebSocket is used. `color_order` is ignored (WLED has its
-own setting). When the engine stops, the effect that was running before it
-connected is restored.
+own setting). While ambilight or music mode runs, WLED's master brightness is held
+at 255, so use `brightness` here to set the level. When the engine closes the
+connection, your WLED brightness and previous effect are restored.
 
 ## Troubleshooting
 
