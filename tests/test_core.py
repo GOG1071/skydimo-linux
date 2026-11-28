@@ -35,10 +35,31 @@ class TestNetworkTransport(unittest.TestCase):
             def send(self, msg):
                 sent.append(json.loads(msg))
 
+            def recv(self, timeout=None):
+                raise TimeoutError
+
         d = bare_device(leds, color_order="bgr")
         d._ws = WS()
         d.write([pixel] * leds)
         return sent
+
+    def test_replies_from_wled_are_drained(self):
+        inbox = ['{"state":{}}'] * 40
+
+        class WS:
+            def send(self, msg):
+                pass
+
+            def recv(self, timeout=None):
+                assert timeout == 0, "draining must never block a frame"
+                if not inbox:
+                    raise TimeoutError
+                return inbox.pop()
+
+        d = bare_device(4)
+        d._ws = WS()
+        d.write([(1, 2, 3)] * 4)
+        self.assertEqual(inbox, [])
 
     def test_target_host(self):
         from skydimo.device import is_network, target_host

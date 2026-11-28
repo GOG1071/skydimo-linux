@@ -345,6 +345,21 @@ class Skydimo:
                  "seg": [{"id": 0, "i": [start, *hexes[start:start + WS_CHUNK]]}]},
                 separators=(",", ":"),
             ))
+        self._drain_ws()
+
+    def _drain_ws(self) -> None:
+        """Discard what WLED has pushed to us.
+
+        WLED sends state updates to every client. Left unread they fill the
+        receive queue, the library stops reading the socket, the keepalive pong
+        is never seen and the connection drops with "ping timeout".
+        """
+        assert self._ws is not None
+        try:
+            while True:
+                self._ws.recv(timeout=0)
+        except TimeoutError:
+            pass
 
     def write(self, pixels) -> None:
         """Send one frame from an iterable of (r, g, b) triples."""
