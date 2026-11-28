@@ -61,6 +61,33 @@ class TestNetworkTransport(unittest.TestCase):
         d.write([(1, 2, 3)] * 4)
         self.assertEqual(inbox, [])
 
+    def _close_calls(self, blank, boost):
+        from unittest import mock
+        calls = []
+
+        class WS:
+            def close(self):
+                pass
+
+        d = bare_device(4)
+        d._ws = WS()
+        d._host = "wled"
+        d._net_state = {"on": True, "bri": 13}
+        with mock.patch("skydimo.device.wled_json",
+                        lambda host, path, body=None: calls.append(body)):
+            if boost:
+                d.boost_brightness()
+            d.close(blank=blank)
+        return calls
+
+    def test_boosted_brightness_is_restored_on_close(self):
+        for blank in (True, False):
+            self.assertEqual(self._close_calls(blank, boost=True),
+                             [{"on": True, "bri": 255}, {"on": True, "bri": 13}])
+
+    def test_brightness_untouched_without_boost(self):
+        self.assertEqual(self._close_calls(True, boost=False), [])
+
     def test_target_host(self):
         from skydimo.device import is_network, target_host
         self.assertEqual(target_host("192.168.1.38"), "192.168.1.38")

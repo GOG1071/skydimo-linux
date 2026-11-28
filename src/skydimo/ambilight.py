@@ -93,6 +93,7 @@ def run(cfg: dict, stop_check=None) -> str | None:
         color_order=cfg["color_order"],
         white_cal=cfg.get("white_cal"),
     )
+    dev.boost_brightness()
     print(f"Ambilight running on {dev.port} ({leds} LEDs). Ctrl-C to stop.")
 
     slices = None
