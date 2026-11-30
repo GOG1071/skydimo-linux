@@ -469,7 +469,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.row_speed.set_value(float(c["effect_speed"]))
         self._refresh_visibility()
         self._refresh_edge_label()
-        self._tick_status()
+        self._update_status()
 
     def reload(self):
         self._loading = True
@@ -500,6 +500,13 @@ class SkydimoWindow(Adw.ApplicationWindow):
     # -------------------------------------------------------------- status
 
     def _tick_status(self):
+        """Repeating timer callback: True keeps the 3 s timer alive."""
+        self._update_status()
+        return True
+
+    def _update_status(self):
+        # Returns None on purpose: GLib.idle_add reruns a callback that
+        # returns True, forever and as fast as the main loop allows.
         line = service.status_line()
         self.svc_row.set_subtitle(line)
         active = "running" in line
@@ -508,7 +515,6 @@ class SkydimoWindow(Adw.ApplicationWindow):
             self._loading, keep = True, self._loading
             self.sw_autostart.set_active(service.is_enabled())
             self._loading = keep
-        return True
 
     def _toast(self, text: str):
         self.toasts.add_toast(Adw.Toast(title=text, timeout=3))
@@ -709,7 +715,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         if service.is_active():
             service.restart()
             GLib.idle_add(self._toast, "Applied - engine restarted")
-        GLib.idle_add(self._tick_status)
+        GLib.idle_add(self._update_status)
 
     def _on_toggle_service(self, *_):
         def work():
@@ -724,7 +730,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
                     )
                 else:
                     GLib.idle_add(self._toast, "Engine started")
-            GLib.idle_add(self._tick_status)
+            GLib.idle_add(self._update_status)
         threading.Thread(target=work, daemon=True).start()
 
     def _on_autostart(self, *_):
@@ -733,7 +739,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
         want = self.sw_autostart.get_active()
         threading.Thread(
             target=lambda: (service.enable() if want else service.disable(),
-                            GLib.idle_add(self._tick_status)),
+                            GLib.idle_add(self._update_status)),
             daemon=True,
         ).start()
 
@@ -771,7 +777,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
                 self._busy = False
                 if was_active and restore_service:
                     service.start()
-                GLib.idle_add(self._tick_status)
+                GLib.idle_add(self._update_status)
                 return
             try:
                 action(dev)
@@ -782,7 +788,7 @@ class SkydimoWindow(Adw.ApplicationWindow):
                 self._busy = False
                 if was_active and restore_service:
                     service.start()
-                GLib.idle_add(self._tick_status)
+                GLib.idle_add(self._update_status)
 
         threading.Thread(target=work, daemon=True).start()
 
