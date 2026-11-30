@@ -51,6 +51,7 @@ def run(cfg: dict, stop_check=None) -> str | None:
         leds=leds,
         color_order=cfg["color_order"],
         white_cal=cfg.get("white_cal"),
+        reconnect=True,
     )
     result = None
     try:

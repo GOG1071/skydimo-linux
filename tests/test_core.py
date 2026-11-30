@@ -61,6 +61,66 @@ class TestNetworkTransport(unittest.TestCase):
         d.write([(1, 2, 3)] * 4)
         self.assertEqual(inbox, [])
 
+    def _flaky(self, reconnect):
+        from websockets.exceptions import ConnectionClosedError
+
+        class Dead:
+            def send(self, msg):
+                raise ConnectionClosedError(None, None)
+
+            def close(self):
+                pass
+
+        d = bare_device(4)
+        d._ws = Dead()
+        d._host = "wled"
+        d.reconnect = reconnect
+        return d
+
+    def test_one_shot_commands_still_fail_on_a_lost_link(self):
+        from websockets.exceptions import ConnectionClosedError
+
+        with self.assertRaises(ConnectionClosedError):
+            self._flaky(reconnect=False).write([(1, 2, 3)] * 4)
+
+    def test_engine_reconnects_after_a_lost_link(self):
+        from unittest import mock
+        from websockets.exceptions import InvalidMessage
+
+        sent, boosts = [], []
+
+        class Live:
+            def send(self, msg):
+                sent.append(msg)
+
+            def recv(self, timeout=None):
+                raise TimeoutError
+
+        d = self._flaky(reconnect=True)
+        d._boosted = True
+        clock = [100.0]
+        links = [InvalidMessage("controller still booting"), Live()]
+
+        def link(host):
+            result = links.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        frame = [(1, 2, 3)] * 4
+        with mock.patch("skydimo.device._ws_link", link), \
+                mock.patch("skydimo.device.time.monotonic", lambda: clock[0]), \
+                mock.patch("skydimo.device.wled_json",
+                           lambda host, path, body=None: boosts.append(body)):
+            d.write(frame)  # link lost
+            d.write(frame)  # first retry fails
+            d.write(frame)  # too soon to retry again
+            self.assertEqual((len(links), sent), (1, []))
+            clock[0] += 5
+            d.write(frame)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(boosts[-1], {"on": True, "bri": 255})
+
     def _close_calls(self, blank, boost):
         from unittest import mock
         calls = []

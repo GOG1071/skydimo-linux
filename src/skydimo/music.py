@@ -162,6 +162,7 @@ def run(cfg: dict, mode: str | None = None, stop_check=None) -> str | None:
         leds=leds,
         color_order=cfg["color_order"],
         white_cal=cfg.get("white_cal"),
+        reconnect=True,
     )
     dev.boost_brightness()
     print(
