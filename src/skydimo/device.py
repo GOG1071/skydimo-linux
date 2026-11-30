@@ -53,12 +53,14 @@ from __future__ import annotations
 import glob
 import json
 import os
+import socket
 import sys
 import time
 import urllib.request
 
 import serial
 from serial.tools import list_ports
+from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect as ws_connect
 
 BAUD = 1_000_000
@@ -72,6 +74,8 @@ HDR_PLAIN = 0x68  # 'h'  -- no white-channel calibration
 HDR_WHITE = 0x54  # 'T'  -- white-channel calibration appended
 
 WS_CHUNK = 192  # LEDs per message; keeps each JSON small for the ESP8266's heap
+WS_STALL_LIMIT_MS = 5000  # frames unacknowledged this long mean a dead link
+WS_RETRY_SECONDS = 2.0
 HEADER_SIZE = 6
 
 COLOR_ORDERS = {
@@ -145,10 +149,24 @@ def find_port() -> str:
     )
 
 
+def _ws_link(host: str):
+    ws = ws_connect(
+        f"ws://{host}/ws", open_timeout=5, close_timeout=1, max_size=None,
+    )
+    # A controller that reboots or drops off Wi-Fi says nothing. Without a
+    # limit the kernel retries for about 15 minutes while send() blocks.
+    ws.socket.setsockopt(
+        socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, WS_STALL_LIMIT_MS
+    )
+    return ws
+
+
 class Skydimo:
     """A connected Skydimo LED adapter."""
 
     _boosted = False  # True once we have overridden WLED's master brightness
+    reconnect = False  # WLED only: ride out a lost link instead of raising
+    _retry_at: float | None = None  # set while that link is down
 
     def __init__(
         self,
@@ -159,6 +177,7 @@ class Skydimo:
         settle: float = 2.0,
         attempts: int = 4,
         open_now: bool = True,
+        reconnect: bool = False,
     ):
         if leds < 1:
             raise ValueError("leds must be >= 1")
@@ -169,6 +188,7 @@ class Skydimo:
         self.color_order = color_order
         self.white_cal = tuple(white_cal) if white_cal else None
         self.settle = settle
+        self.reconnect = reconnect
         self.attempts = attempts
         self.device_id: bytes = b""
         self.s: serial.Serial | None = None
@@ -235,10 +255,8 @@ class Skydimo:
         try:
             self.net_info = wled_json(self._host, "info")
             self._net_state = wled_json(self._host, "state")
-            self._ws = ws_connect(
-                f"ws://{self._host}/ws", open_timeout=5, max_size=None,
-            )
-        except (OSError, ValueError, TimeoutError) as exc:
+            self._ws = _ws_link(self._host)
+        except (OSError, ValueError, WebSocketException) as exc:
             raise HandshakeError(f"Could not reach WLED at {self._host}: {exc}") from exc
         self.device_id = (
             f"WLED {self.net_info.get('ver', '?')} "
@@ -366,14 +384,40 @@ class Skydimo:
 
     def _send_ws(self, rgb: bytes | bytearray) -> None:
         assert self._ws is not None
+        if self._retry_at is not None and not self._relink():
+            return  # still down: drop this frame, the next one is newer anyway
         hexes = [rgb[i:i + 3].hex() for i in range(0, len(rgb), 3)]
-        for start in range(0, len(hexes), WS_CHUNK):
-            self._ws.send(json.dumps(
-                {"tt": 0, "v": False,
-                 "seg": [{"id": 0, "i": [start, *hexes[start:start + WS_CHUNK]]}]},
-                separators=(",", ":"),
-            ))
-        self._drain_ws()
+        try:
+            for start in range(0, len(hexes), WS_CHUNK):
+                self._ws.send(json.dumps(
+                    {"tt": 0, "v": False,
+                     "seg": [{"id": 0,
+                              "i": [start, *hexes[start:start + WS_CHUNK]]}]},
+                    separators=(",", ":"),
+                ))
+            self._drain_ws()
+        except (OSError, WebSocketException) as exc:
+            if not self.reconnect:
+                raise
+            print(f"lost the link to WLED at {self._host} ({exc}); reconnecting",
+                  file=sys.stderr, flush=True)
+            self._retry_at = time.monotonic()
+
+    def _relink(self) -> bool:
+        """Try to replace a lost WebSocket, at most every WS_RETRY_SECONDS."""
+        if time.monotonic() < self._retry_at:
+            return False
+        try:
+            self._ws.close()
+            if self._boosted:  # a rebooted controller forgot the override
+                self.boost_brightness()
+            self._ws = _ws_link(self._host)
+        except (OSError, ValueError, WebSocketException):
+            self._retry_at = time.monotonic() + WS_RETRY_SECONDS
+            return False
+        self._retry_at = None
+        print(f"reconnected to WLED at {self._host}", file=sys.stderr, flush=True)
+        return True
 
     def _drain_ws(self) -> None:
         """Discard what WLED has pushed to us.
