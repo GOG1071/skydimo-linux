@@ -263,6 +263,15 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.row_fps.set_title("Frame rate")
         self.row_fps.connect("notify::value", self._on_change_structural)
         g.add(self.row_fps)
+
+        self.row_screen = Adw.ActionRow(
+            title="Screen to capture",
+            subtitle="Opens the system picker to choose which screen to mirror",
+        )
+        btn = Gtk.Button(label="Choose screen...", valign=Gtk.Align.CENTER)
+        btn.connect("clicked", self._on_choose_screen)
+        self.row_screen.add_suffix(btn)
+        g.add(self.row_screen)
         page.add(g)
 
     def _build_music(self, page):
@@ -630,7 +639,8 @@ class SkydimoWindow(Adw.ApplicationWindow):
         self.row_static.set_visible(mode != "color")
         # Music and solid colour read only brightness and gamma from Picture.
         for widget in (self.grp_layout, self.row_sat, self.row_smooth,
-                       self.row_floor, self.row_fps, self.row_identify):
+                       self.row_floor, self.row_fps, self.row_identify,
+                       self.row_screen):
             widget.set_visible(ambilight)
 
     def _on_mode_changed(self, *_):
@@ -716,6 +726,20 @@ class SkydimoWindow(Adw.ApplicationWindow):
             service.restart()
             GLib.idle_add(self._toast, "Applied - engine restarted")
         GLib.idle_add(self._update_status)
+
+    def _on_choose_screen(self, *_):
+        """Forget the saved portal permission so the screen picker shows again."""
+        if self._save_timer is not None:
+            GLib.source_remove(self._save_timer)
+            self._save_timer = None
+        self._gather_scalars()
+        self.cfg["restore_token"] = None
+        cfgmod.save(self.cfg)
+        if service.is_active():
+            self._toast("Pick the screen in the system dialog")
+            threading.Thread(target=self._restart_engine, daemon=True).start()
+        else:
+            self._toast("Start the engine to pick the screen")
 
     def _on_toggle_service(self, *_):
         def work():
