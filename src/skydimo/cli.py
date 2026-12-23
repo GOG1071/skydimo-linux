@@ -57,7 +57,7 @@ class _PortHandover:
 
 def cmd_info(args, cfg):
     from . import service
-    from .device import BAUD, find_port, is_network, Skydimo
+    from .device import find_port, is_network, Skydimo
 
     try:
         port = find_port() if cfg["port"] == "auto" else cfg["port"]
@@ -70,6 +70,7 @@ def cmd_info(args, cfg):
     # Reading the device id needs the port, which the engine may be holding.
     # That is not a reason to withhold everything else.
     dev_id = "-"
+    baud = None
     if port != "not found":
         try:
             dev = Skydimo(port=port, leds=int(cfg["led_count"]),
@@ -80,11 +81,16 @@ def cmd_info(args, cfg):
                       if "lock" in str(exc).lower() else f"unavailable ({exc})")
         else:
             dev_id = dev.device_id.decode(errors="replace")
+            baud = dev.baud
             dev.close(blank=False)
 
     lay = cfg.get("layout")
     print(f"device id   {dev_id}")
-    print(f"link        {'WebSocket (WLED)' if is_network(port) else f'{BAUD} baud serial'}")
+    if is_network(port):
+        link = "WebSocket (WLED)"
+    else:
+        link = f"{baud} baud serial" if baud else "serial"
+    print(f"link        {link}")
     print(f"led count   {cfg['led_count']}")
     print(f"colour ord  {cfg['color_order']}")
     print(f"zones       {len(cfg.get('zones') or [])}")
@@ -135,10 +141,15 @@ def cmd_color(args, cfg):
             print("Holding (Ctrl-C to release)...")
             try:
                 while True:
-                    time.sleep(1.0)
+                    time.sleep(dev.refresh or 1.0)
+                    if dev.refresh:
+                        dev.fill(r, g, b)
             except KeyboardInterrupt:
                 pass
     finally:
+        if dev.refresh and not args.hold:
+            print("This strip goes dark when frames stop. Use --hold, or "
+                  "`skydimo set mode=color` with the service running.")
         # Leaving the colour set is the point, so don't blank on the way out
         # unless we were holding the strip live.
         dev.close(blank=args.hold)

@@ -98,6 +98,7 @@ def run(cfg: dict, stop_check=None) -> str | None:
     print(f"Ambilight running on {dev.port} ({leds} LEDs). Ctrl-C to stop.")
 
     slices = None
+    last = None
     period = 1.0 / max(1, int(cfg["fps"]))
     last_mtime = cfgmod.mtime()
     next_cfg_poll = time.monotonic() + 0.5
@@ -121,13 +122,17 @@ def run(cfg: dict, stop_check=None) -> str | None:
                     shaper.update(**_shaping(new))
                     cfg = new
 
-            frame = cap.read(timeout=1.0)
+            frame = cap.read(timeout=dev.refresh or 1.0)
             if frame is None:
+                # A still screen produces no frames; keep the strip lit.
+                if dev.refresh and last is not None:
+                    dev.write(last)
                 continue
             if slices is None:
                 h, w = frame.shape[:2]
                 slices = zone_slices(zones, w, h)
-            dev.write(shaper(sample(frame, slices)))
+            last = shaper(sample(frame, slices))
+            dev.write(last)
             dt = period - (time.monotonic() - t0)
             if dt > 0:
                 time.sleep(dt)

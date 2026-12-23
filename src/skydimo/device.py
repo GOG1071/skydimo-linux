@@ -33,6 +33,16 @@ Frame (Adalight/AWA lineage, vendor magic):
                   ext = (ext + (b ^ i)) % 255      i = byte index, & 0xFF
                   f3  = ext, or 0xAA when ext == 0x41
 
+SK-series monitor strips (SK0134 and relatives)
+-----------------------------------------------
+Same CH340 bridge and USB id, different firmware: 115200 baud, no reset needed.
+
+    identify:   ->  b'Moni-A'   <-  b'SK0134,<serial bytes>\\r\\n'
+    frame:      'A' 'd' 'a' 0x00  hi lo  RGB*N       hi/lo = N, not N - 1
+
+There is no checksum. The strip goes dark by itself when frames stop, so a
+still picture has to be re-sent (see `Skydimo.refresh`).
+
 Network transport (WLED over Wi-Fi)
 -----------------------------------
 The Wi-Fi variant of the adapter runs WLED. When `port` is a host or IP instead
@@ -64,6 +74,9 @@ from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect as ws_connect
 
 BAUD = 1_000_000
+SK_BAUD = 115_200
+SK_IDENTIFY = b"Moni-A"
+SK_REFRESH = 0.25  # seconds; these strips blank themselves when frames stop
 VID_CH340 = 0x1A86
 PID_CH340 = 0x7523
 UDEV_SYMLINK = "/dev/skydimo"  # created by packaging/70-skydimo.rules
@@ -164,6 +177,7 @@ def _ws_link(host: str):
 class Skydimo:
     """A connected Skydimo LED adapter."""
 
+    sk_series = False  # True once an SK-series strip has identified itself
     _boosted = False  # True once we have overridden WLED's master brightness
     reconnect = False  # WLED only: ride out a lost link instead of raising
     _retry_at: float | None = None  # set while that link is down
@@ -228,7 +242,39 @@ class Skydimo:
             f"{self.attempts} attempts: {last}.{hint}"
         )
 
+    @property
+    def baud(self) -> int:
+        return SK_BAUD if self.sk_series else BAUD
+
+    @property
+    def refresh(self) -> float | None:
+        """Longest gap allowed between frames, or None if the strip latches."""
+        return SK_REFRESH if self.sk_series else None
+
+    def _open_sk_series(self) -> bool:
+        """Identify an SK-series strip. False (port closed) if it is not one."""
+        self.s = serial.Serial(
+            self.port, SK_BAUD, timeout=0.4, write_timeout=3, exclusive=True
+        )
+        for _ in range(3):
+            self.s.reset_input_buffer()
+            self.s.write(SK_IDENTIFY)
+            self.s.flush()
+            reply = self.s.read_until(b"\r\n")
+            model, comma, _serial = reply.partition(b",")
+            if comma and model.startswith(b"SK") and model.isalnum():
+                self.device_id = model
+                self.sk_series = True
+                return True
+        self._quiet_close()
+        return False
+
     def _open_once(self) -> None:
+        # Both families share a USB id, so ask. If this is a Rainbow
+        # adapter, the reset below clears whatever it made of the query.
+        self.sk_series = False
+        if self._open_sk_series():
+            return
         self.s = serial.Serial(
             self.port, BAUD, timeout=1.5, write_timeout=3, exclusive=True
         )
@@ -375,6 +421,10 @@ class Skydimo:
             return self._send_ws(rgb)
         if self.s is None:
             raise RuntimeError("device is not open")
+        if self.sk_series:
+            self.s.write(b"Ada\x00" + self.leds.to_bytes(2, "big") + bytes(rgb))
+            self.s.flush()
+            return
         body = bytearray(rgb)
         if self.white_cal:
             body += bytes(self.white_cal)

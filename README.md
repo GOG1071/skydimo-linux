@@ -204,6 +204,13 @@ into data mode and stops answering commands until the MCU is reset**, so the
 driver has to pulse DTR low before handshaking. Windows' serial stack happens to
 toggle DTR on open; pyserial and Hyperion do not.
 
+### SK-series monitor strips
+
+Strips such as the SK0134 share the adapter's USB id but speak a simpler
+protocol at 115 200 baud. They are detected automatically; `skydimo info` shows
+the model. These strips go dark when frames stop, so a colour only stays on
+while the service (or `skydimo color --hold`) is running.
+
 ## Layout of an install
 
 ```
