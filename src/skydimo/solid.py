@@ -81,7 +81,7 @@ def run(cfg: dict, stop_check=None) -> str | None:
             animated = cfg["effect"] != "static"
             if animated or now >= next_send:
                 dev.write(render(now - started))
-                next_send = now + REFRESH
+                next_send = now + min(REFRESH, dev.refresh or REFRESH)
             time.sleep(ANIMATE if animated else POLL)
     except KeyboardInterrupt:
         pass

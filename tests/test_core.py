@@ -258,6 +258,60 @@ class TestFrameFormat(unittest.TestCase):
             d.write_raw(b"\x00" * 11)
 
 
+class FakeSerial:
+    """Stands in for serial.Serial; `replies` maps (baud, command) to bytes."""
+
+    replies = {}
+    opened = []
+
+    def __init__(self, port, baud, **kw):
+        self.baud, self.sent, self.pending = baud, [], b""
+        FakeSerial.opened.append(self)
+
+    def write(self, data):
+        self.sent.append(bytes(data))
+        self.pending = self.replies.get((self.baud, bytes(data)), b"")
+
+    def read_until(self, _end):
+        return self.pending
+
+    def flush(self): pass
+    def close(self): pass
+    def reset_input_buffer(self): pass
+    def reset_output_buffer(self): pass
+
+
+class TestSerialFamilies(unittest.TestCase):
+    def _open(self, replies, leds=2):
+        from unittest import mock
+        FakeSerial.replies, FakeSerial.opened = replies, []
+        with mock.patch("skydimo.device.serial.Serial", FakeSerial), \
+             mock.patch("skydimo.device.time.sleep"):
+            return Skydimo(port="/dev/fake", leds=leds, attempts=1)
+
+    def test_sk_series_identified_and_framed(self):
+        d = self._open(
+            {(115200, b"Moni-A"): b"SK0134,\x01\x02\r\x03\r\n"}, leds=300)
+        self.assertEqual((d.device_id, d.baud), (b"SK0134", 115200))
+        self.assertIsNotNone(d.refresh)
+        d.write([(1, 2, 3)] * 300)
+        self.assertEqual(
+            d.s.sent[-1], b"Ada\x00\x01\x2c" + b"\x01\x02\x03" * 300)
+
+    def test_rainbow_adapter_still_uses_its_own_protocol(self):
+        d = self._open({(1000000, b"r"): b"R2A2\r\n",
+                        (1000000, b"m"): b"ok\r\n"})
+        self.assertEqual((d.device_id, d.baud), (b"R2A2", 1000000))
+        self.assertIsNone(d.refresh)
+        d.write([(1, 2, 3)] * 2)
+        self.assertEqual(d.s.sent[-1][:3], b"Tnh")
+
+    def test_silent_adapter_is_an_error(self):
+        from skydimo.device import HandshakeError
+        with self.assertRaises(HandshakeError):
+            self._open({})
+
+
 class TestColorOrder(unittest.TestCase):
     def test_all_orders(self):
         expected = {
@@ -505,6 +559,30 @@ class TestFindPort(unittest.TestCase):
         self.assertEqual(self._find(globbed=["/dev/ttyACM0", "/dev/ttyUSB1"]), "/dev/ttyUSB1")
 
 
+class TestAmbilightStillScreen(unittest.TestCase):
+    def _writes(self, refresh):
+        import sys
+        from unittest import mock
+        from skydimo import ambilight, config
+        cap = mock.MagicMock(new_restore_token=None)
+        frame = np.full((90, 160, 4), 200, np.uint8)
+        cap.read.side_effect = [frame, None, None]
+        module = mock.MagicMock(ScreenCapture=mock.Mock(return_value=cap))
+        ticks = iter([False, False, False, True])
+        cfg = {**config.DEFAULTS, "led_count": 3,
+               "zones": layout.build_zones(3, sides=3)}
+        with mock.patch.dict(sys.modules, {"skydimo.capture": module}), \
+             mock.patch.object(ambilight, "Skydimo") as dev, \
+             mock.patch("builtins.print"):
+            dev.return_value.refresh = refresh
+            ambilight.run(cfg, stop_check=lambda: next(ticks))
+        return dev.return_value.write.call_count
+
+    def test_last_frame_is_resent_only_when_the_strip_needs_it(self):
+        self.assertEqual(self._writes(0.25), 3)
+        self.assertEqual(self._writes(None), 1)
+
+
 class TestSolidColour(unittest.TestCase):
     CFG = {"led_count": 3, "color": "#ff8000", "brightness": 1.0, "gamma": 1.0,
            "port": "auto", "color_order": "rgb", "color_style": "solid",
@@ -529,7 +607,8 @@ class TestSolidColour(unittest.TestCase):
         edits = [{**self.CFG, "color": "nope"}, {**self.CFG, "color": "blue"}]
         mtimes = iter([0.0, 1.0, 2.0])
         ticks = iter([False, False, True])
-        with mock.patch.object(solid, "Skydimo") as dev, \
+        with mock.patch.object(solid, "Skydimo",
+                               **{"return_value.refresh": None}) as dev, \
              mock.patch.object(solid.time, "sleep"), \
              mock.patch.object(config, "mtime", lambda: next(mtimes)), \
              mock.patch.object(config, "load", side_effect=edits):
@@ -542,7 +621,8 @@ class TestSolidColour(unittest.TestCase):
         from unittest import mock
         from skydimo import config, solid
         mtimes = iter([0.0, 1.0])
-        with mock.patch.object(solid, "Skydimo"), \
+        with mock.patch.object(solid, "Skydimo",
+                               **{"return_value.refresh": None}), \
              mock.patch.object(config, "mtime", lambda: next(mtimes)), \
              mock.patch.object(config, "load",
                                return_value={**self.CFG, "mode": "music"}):
